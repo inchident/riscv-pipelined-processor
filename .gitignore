@@ -1,0 +1,13 @@
+*.bak
+*.orig
+*.rpt
+*.summary
+*.pin
+*.qws
+*.jdi
+*.sof
+*.pof
+db/
+incremental_db/
+.qsys_edit/
+simulation/

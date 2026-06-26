@@ -1,0 +1,180 @@
+// ================================================================
+//  RISC-V Pipeline Hazard Test Program
+//  115 instructions   PASS=0x01bc   FAIL=0x01c4
+//
+//  x31=1 => ALL HAZARD TESTS PASSED
+//  x31=2 => A hazard test FAILED (see testbench output for which)
+//
+//  Tests:
+//   T1  : EX forwarding 1-cycle  (ADD->ADD)
+//   T2  : EX forwarding          (ADDI->SUB)
+//   T3  : MEM forwarding 2-cycle (ADD->nop->ADDI)
+//   T4  : Double MEM forwarding  (both rs1 and rs2)
+//   T5  : Load-use stall         (lw then add immediately)
+//   T6  : Load-use then store    (lw->sw needs stall+fwd)
+//   T7  : Branch NOT taken       (next instr must execute)
+//   T8  : Branch TAKEN flush     (next instr must be killed)
+//   T9  : EX forward to branch   (add result fed to beq same cycle)
+//   T10 : MEM forward to branch  (addi result fed to beq 1 nop later)
+//   T11 : Load-to-branch WB fwd  (lw result compared in beq)
+//   T12 : JAL flush              (instr after jal must be killed)
+//   T13 : JALR flush             (instr after jalr must be killed)
+//   T14 : 4-deep EX forward chain
+//   T15 : BNE taken flush
+//   T16 : BLT taken flush
+//
+//  Setup: x10=10  x11=20  x12=-1  x13=200(mem base)
+// ================================================================
+
+// ── SETUP ─────────────────────────────────────────────────────
+00a00513  // 0000: addi x10,x0,10
+01400593  // 0004: addi x11,x0,20
+fff00613  // 0008: addi x12,x0,-1
+0c800693  // 000c: addi x13,x0,200
+
+// ── T1: EX forwarding 1-cycle ─────────────────────────────────
+00b50733  // 0010: add  x14,x10,x11   # x14=30
+00a707b3  // 0014: add  x15,x14,x10   # x15=40  needs EX-fwd x14
+02800f13  // 0018: addi x30,x0,40
+01e78463  // 001c: beq  x15,x30,+8
+1a40006f  // 0020: jal  x0,FAIL
+
+// ── T2: EX forwarding (ADDI->SUB) ─────────────────────────────
+00558713  // 0024: addi x14,x11,5     # x14=25
+40a707b3  // 0028: sub  x15,x14,x10  # x15=15  needs EX-fwd x14
+00f00f13  // 002c: addi x30,x0,15
+01e78463  // 0030: beq  x15,x30,+8
+1900006f  // 0034: jal  x0,FAIL
+
+// ── T3: MEM forwarding 2-cycle ────────────────────────────────
+00b50733  // 0038: add  x14,x10,x11   # x14=30
+00000013  // 003c: nop
+00570793  // 0040: addi x15,x14,5     # x15=35  needs MEM-fwd x14
+02300f13  // 0044: addi x30,x0,35
+01e78463  // 0048: beq  x15,x30,+8
+1780006f  // 004c: jal  x0,FAIL
+
+// ── T4: Double MEM forwarding (rs1 and rs2 both forwarded) ────
+00150713  // 0050: addi x14,x10,1     # x14=11
+00258793  // 0054: addi x15,x11,2     # x15=22
+00f70833  // 0058: add  x16,x14,x15  # x16=33  both MEM-fwd
+02100f13  // 005c: addi x30,x0,33
+01e80463  // 0060: beq  x16,x30,+8
+1600006f  // 0064: jal  x0,FAIL
+
+// ── T5: Load-use stall ────────────────────────────────────────
+00b6a023  // 0068: sw   x11,0(x13)   # mem[200]=20
+0006a703  // 006c: lw   x14,0(x13)   # x14=20
+00a707b3  // 0070: add  x15,x14,x10  # x15=30  STALL needed
+01e00f13  // 0074: addi x30,x0,30
+01e78463  // 0078: beq  x15,x30,+8
+1480006f  // 007c: jal  x0,FAIL
+
+// ── T6: Load then immediate store ─────────────────────────────
+00a6a223  // 0080: sw   x10,4(x13)   # mem[204]=10
+0046a703  // 0084: lw   x14,4(x13)   # x14=10
+00e6a423  // 0088: sw   x14,8(x13)   # mem[208]=x14  stall+fwd
+0086a783  // 008c: lw   x15,8(x13)   # x15=10
+00000013  // 0090: nop
+00000013  // 0094: nop
+00a00f13  // 0098: addi x30,x0,10
+01e78463  // 009c: beq  x15,x30,+8
+1240006f  // 00a0: jal  x0,FAIL
+
+// ── T7: Branch NOT taken — next instr must execute ────────────
+00000713  // 00a4: addi x14,x0,0
+00b50663  // 00a8: beq  x10,x11,+12  # NOT taken (10!=20)
+06300713  // 00ac: addi x14,x0,99    # MUST execute
+00000013  // 00b0: nop
+06300f13  // 00b4: addi x30,x0,99
+01e70463  // 00b8: beq  x14,x30,+8
+1080006f  // 00bc: jal  x0,FAIL
+
+// ── T8: Branch TAKEN — fetch after branch must be flushed ─────
+00000713  // 00c0: addi x14,x0,0
+00a50663  // 00c4: beq  x10,x10,+12  # TAKEN (equal)
+03700713  // 00c8: addi x14,x0,55    # must be FLUSHED
+00000013  // 00cc: nop
+04d00713  // 00d0: addi x14,x0,77    # must execute
+04d00f13  // 00d4: addi x30,x0,77
+01e70463  // 00d8: beq  x14,x30,+8
+0e80006f  // 00dc: jal  x0,FAIL
+
+// ── T9: EX forward into branch comparator ─────────────────────
+01e00f13  // 00e0: addi x30,x0,30
+00b50733  // 00e4: add  x14,x10,x11  # x14=30  EX->branch fwd
+01e70463  // 00e8: beq  x14,x30,+8   # MUST be taken
+0d80006f  // 00ec: jal  x0,FAIL
+
+// ── T10: MEM forward into branch comparator ───────────────────
+00f00f13  // 00f0: addi x30,x0,15
+00550713  // 00f4: addi x14,x10,5    # x14=15  MEM->branch fwd
+00000013  // 00f8: nop
+01e70463  // 00fc: beq  x14,x30,+8   # MUST be taken
+0c40006f  // 0100: jal  x0,FAIL
+
+// ── T11: Load-to-branch WB forwarding ─────────────────────────
+00b6a023  // 0104: sw   x11,0(x13)   # mem[200]=20
+0006a703  // 0108: lw   x14,0(x13)   # x14=20  WB->branch fwd
+00000013  // 010c: nop
+01400f13  // 0110: addi x30,x0,20
+01e70463  // 0114: beq  x14,x30,+8   # MUST be taken
+0ac0006f  // 0118: jal  x0,FAIL
+
+// ── T12: JAL flush ────────────────────────────────────────────
+00000713  // 011c: addi x14,x0,0
+00c000ef  // 0120: jal  x1,+12       # jump; skip next 2
+03700713  // 0124: addi x14,x0,55    # must be FLUSHED
+00000013  // 0128: nop
+05800713  // 012c: addi x14,x0,88    # must execute
+05800f13  // 0130: addi x30,x0,88
+01e70463  // 0134: beq  x14,x30,+8
+08c0006f  // 0138: jal  x0,FAIL
+
+// ── T13: JALR flush ───────────────────────────────────────────
+00000713  // 013c: addi x14,x0,0
+15000813  // 0140: addi x16,x0,336   # target=0x150
+000808e7  // 0144: jalr x17,x16,0    # jump to 0x150
+03700713  // 0148: addi x14,x0,55    # must be FLUSHED
+00000013  // 014c: nop
+04200713  // 0150: addi x14,x0,66    # must execute  <-- landing pad
+04200f13  // 0154: addi x30,x0,66
+01e70463  // 0158: beq  x14,x30,+8
+0680006f  // 015c: jal  x0,FAIL
+
+// ── T14: 4-deep EX forward chain ──────────────────────────────
+00150713  // 0160: addi x14,x10,1    # x14=11
+00170793  // 0164: addi x15,x14,1    # x15=12  EX-fwd
+00178813  // 0168: addi x16,x15,1    # x16=13  EX-fwd
+00180893  // 016c: addi x17,x16,1    # x17=14  EX-fwd
+00e00f13  // 0170: addi x30,x0,14
+01e88463  // 0174: beq  x17,x30,+8
+04c0006f  // 0178: jal  x0,FAIL
+
+// ── T15: BNE taken flush ──────────────────────────────────────
+00000713  // 017c: addi x14,x0,0
+00b51663  // 0180: bne  x10,x11,+12  # TAKEN (10!=20)
+03700713  // 0184: addi x14,x0,55    # must be FLUSHED
+00000013  // 0188: nop
+02100713  // 018c: addi x14,x0,33    # must execute
+02100f13  // 0190: addi x30,x0,33
+01e70463  // 0194: beq  x14,x30,+8
+02c0006f  // 0198: jal  x0,FAIL
+
+// ── T16: BLT taken flush ──────────────────────────────────────
+00000713  // 019c: addi x14,x0,0
+00b54663  // 01a0: blt  x10,x11,+12  # TAKEN (10<20)
+03700713  // 01a4: addi x14,x0,55    # must be FLUSHED
+00000013  // 01a8: nop
+02c00713  // 01ac: addi x14,x0,44    # must execute
+02c00f13  // 01b0: addi x30,x0,44
+01e70463  // 01b4: beq  x14,x30,+8
+00c0006f  // 01b8: jal  x0,FAIL
+
+// ── PASS ──────────────────────────────────────────────────────
+00100f93  // 01bc: addi x31,x0,1     # x31=1  SUCCESS
+0000006f  // 01c0: jal  x0,0         # halt
+
+// ── FAIL ──────────────────────────────────────────────────────
+00200f93  // 01c4: addi x31,x0,2     # x31=2  FAILURE
+0000006f  // 01c8: jal  x0,0         # halt
